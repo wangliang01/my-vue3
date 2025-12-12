@@ -44,7 +44,7 @@
     "examples/**/*.d.ts",
     "examples/**/*.tsx",
     "examples/**/*.vue"
-  ],
+, "packages/reactivity/src/index2.js", "packages/reactivity/src/index.js"  ],
   "exclude": [
     "node_modules"
   ]
