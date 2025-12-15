@@ -1,58 +1,14 @@
-const data = { text: "Hello World" };
-// const bucket = new Set(); // 存储副作用函数的桶
-// 解决副作用函数即使是一个匿名函数，也能够被正确地收集到桶中，引入了activeEffect
-// 为了解决不存在的key更新，也触发了副作用函数，引入了新的数据结构
-const targetMap = new WeakMap();
-let activeEffect;
+// 我们这里解释一下为什么要使用WeakMap
+// 因为WeakMap对key是弱引用，不影响垃圾回收器的工作，一旦key被垃圾回收器回收，那么对应的键和值就访问不到了，所以WeakMap经常用于存储那些只有当key所引用的对象存在时才有价值的信息
 
-function effect(fn) {
-  activeEffect = fn;
-  fn();
-}
+const map = new Map();
+const weakMap = new WeakMap();
+(function () {
+  const foo = { foo: 1 };
+  const bar = { bar: 2 };
 
-const obj = new Proxy(data, {
-  get(target, key) {
-    if (activeEffect) {
-      // bucket.add(activeEffect);
-      let depsMap = targetMap.get(target);
-      if (!depsMap) {
-        targetMap.set(target, (depsMap = new Map()));
-      }
-      let deps = depsMap.get(key);
-      if (!deps) {
-        depsMap.set(key, (deps = new Set()));
-      }
+  map.set(foo, 1);
+  weakMap.set(bar, 2);
+})();
 
-      deps.add(activeEffect);
-    }
-    return Reflect.get(target, key);
-  },
-  set(target, key, value) {
-    Reflect.set(target, key, value);
-    // bucket.forEach((fn) => fn());
-    let depsMap = targetMap.get(target);
-    if (!depsMap) {
-      return 
-    }
-    let deps = depsMap.get(key);
-    if (!deps) {
-     return
-    }
-    deps && deps.forEach((effect) => effect());
-    return true;
-  },
-});
 
-function init() {
-  effect(() => {
-    console.log("effect run");
-    document.body.innerText = obj.text;
-  });
-
-  setTimeout(() => {
-    // obj.text = "Hello Vue3";
-    obj.notExist = "Hello Vue3";
-  }, 1000);
-}
-
-init();
