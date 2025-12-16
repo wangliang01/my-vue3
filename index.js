@@ -1,18 +1,71 @@
-const data = { ok: true, text: "Hello World" };
+// const data = { ok: true, text: "Hello World" };
+const data = { foo: true, bar: true };
 // const bucket = new Set(); // 存储副作用函数的桶
 // 1. 解决副作用函数即使是一个匿名函数，也能够被正确地收集到桶中，引入了activeEffect
 // 2. 为了解决不存在的key更新，也触发了副作用函数，引入了新的数据结构
 // 3. 对get，set函数中的逻辑进行封装到track, trigger函数中
 // 4. 分支切换与cleanup
+// 5. 嵌套的effect与effect栈
 const targetMap = new WeakMap();
 let activeEffect;
+const effectStack = [] 
+
+// 定义两个全局变量
+let temp1, temp2;
+
+/**
+ * effect(function effectFn1() {
+ *  effect(function effectFn2() {
+ *    ...
+ *  })
+ * })
+ *
+ *  Vuejs的渲染函数就是在一个effect中执行的
+ *
+ *  Foo组件
+ *  const Foo = {
+ *    render() {
+ *      return ...
+ *    }
+ *  }
+ *
+ * effect(() => {
+ *  Foo.render()
+ * })
+ *
+ *
+ * 当组件发生嵌套，例如Foo组件渲染了Bar组件
+ * Bar组件
+ * const Bar = {
+ *   render() {
+ *      ...
+ *   }
+ * }
+ *
+ * const Foo = {
+ *  render() {
+ *    return <Bar/> jsx语法
+ *  }
+ * }
+ *
+ * 此时就生了effect嵌套，它相当于
+ * effect(() => {
+ *  Foo.render()
+ *  effect(() => {
+ *    Bar.render()
+ *  })
+ * })
+ */
 
 function effect(fn) {
   const effectFn = () => {
     // 调用cleanup函数完成清除工作
     cleanup(effectFn);
     activeEffect = effectFn;
+    effectStack.push(effectFn)
     fn();
+    effectStack.pop()
+    activeEffect = effectStack[effectStack.length - 1]
   };
   // activeEffect.deps用来存储所有与该副作用相关的依赖集合
   effectFn.deps = [];
@@ -47,46 +100,45 @@ function track(target, key) {
   // deps就是一个与当前作用函数存在联系的依赖集合
   activeEffect.deps.push(deps);
 
-  console.log(targetMap);
 }
 
 // 我们将set拦截函数中触发更新的副作用函数的逻辑，也封装到一个trigger函数中
 function trigger(target, key) {
   let depsMap = targetMap.get(target);
   if (!depsMap) return;
-  let deps = new SetdepsMap.get(key);
+  let deps = depsMap.get(key);
   // deps && deps.forEach((effect) => effect());
 
-  const effectsToRun = new Set(deps)
-  effectsToRun.forEach(effectFn => effectFn())
+  const effectsToRun = new Set(deps);
+  effectsToRun.forEach((effectFn) => effectFn());
 }
 
 function cleanup(effectFn) {
   // 遍历effectFn.deps数组
-  console.log("cleanup:", effectFn.deps);
   for (let i = 0; i < effectFn.deps.length; i++) {
-    const deps = effectFn.deps[i]
-    deps.delete(effectFn)
+    const deps = effectFn.deps[i];
+    deps.delete(effectFn);
   }
   // 最后需要重置effectFn.deps数组
-  effectFn.deps.length = 0
+  effectFn.deps.length = 0;
 }
 
 function init() {
-  effect(() => {
-    console.log("effect run");
-    document.body.innerText = obj.ok ? obj.text : "not";
+  effect(function effectFn1() {
+    console.log("effectFn1执行");
+    effect(function effectFn2() {
+      console.log("effectFn2执行");
+      // 在effectFn2中读取obj.bar的属性
+      temp2 = obj.bar;
+    });
+    // 在effectFn1中读取obj.foo属性
+    temp1 = obj.foo;
   });
 
-  setTimeout(() => {
-    // obj.text = "Hello Vue3";
-    // obj.notExist = "Hello Vue3";
-    obj.ok = false;
-  }, 1000);
 
   setTimeout(() => {
-    obj.text = "Hello Vue3";
-  }, 3000);
+    obj.foo = false
+  }, 1000)
 }
 
 init();
