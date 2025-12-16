@@ -1,5 +1,5 @@
 // const data = { ok: true, text: "Hello World" };
-const data = { foo: 1, bar: true };
+const data = { foo: 1, bar: 2 };
 // const bucket = new Set(); // 存储副作用函数的桶
 // 1. 解决副作用函数即使是一个匿名函数，也能够被正确地收集到桶中，引入了activeEffect
 // 2. 为了解决不存在的key更新，也触发了副作用函数，引入了新的数据结构
@@ -8,6 +8,7 @@ const data = { foo: 1, bar: true };
 // 5. 嵌套的effect与effect栈
 // 6. 避免无那递归循环
 // 7. 调度执行
+// 8. computed与lazy
 const targetMap = new WeakMap();
 let activeEffect;
 const effectStack = [];
@@ -65,14 +66,48 @@ function effect(fn, options = {}) {
     cleanup(effectFn);
     activeEffect = effectFn;
     effectStack.push(effectFn);
-    fn();
+    const res = fn();
     effectStack.pop();
     activeEffect = effectStack[effectStack.length - 1];
+    return res;
   };
   effectFn.options = options;
   // activeEffect.deps用来存储所有与该副作用相关的依赖集合
   effectFn.deps = [];
-  effectFn();
+  if (!options.lazy) {
+    effectFn();
+  }
+
+  return effectFn;
+}
+
+function computed(getter) {
+  // value用来缓存上一次计算的值
+  let value;
+  // dirty标志，用来标识是否需要重新计算值，为true则意味着脏，需要计算
+  let dirty = true;
+  // 把getter作为副作用函数，创建一个lazy的effect
+  const effectFn = effect(getter, {
+    lazy: true,
+    // 添加调度器，在调度器中将dirty重置为true
+    scheduler() {
+      dirty = true;
+    },
+  });
+
+  const obj = {
+    // 当读取value时才执行effectFn
+    get value() {
+      if (dirty) {
+        console.log("重新计算");
+        value = effectFn();
+        dirty = false;
+      }
+      return value;
+    },
+  };
+
+  return obj;
 }
 
 const obj = new Proxy(data, {
@@ -139,39 +174,37 @@ function cleanup(effectFn) {
 }
 
 function init() {
+  // const jobQueue = new Set();
+  // const p = Promise.resolve();
 
-  const jobQueue = new Set()
-  const p = Promise.resolve()
+  // let isFlushing = false;
 
-  let isFlushing = false 
+  // function flushJob() {
+  //   if (isFlushing) return;
+  //   isFlushing = true;
+  //   p.then(() => {
+  //     jobQueue.forEach((job) => job());
+  //   }).finally(() => {
+  //     isFlushing = false;
+  //   });
+  // }
 
-  function flushJob() {
-    if (isFlushing) return 
-    isFlushing = true
-    p.then(() => {
-      jobQueue.forEach(job => job())
-    }).finally(() => {
-      isFlushing = false
-    })
-  }
+  // const effectFn = effect(() => obj.foo + obj.bar, {
+  // scheduler(fn) {
+  // setTimeout(fn);
+  // jobQueue.add(fn);
+  // flushJob();
+  // },
+  // lazy: true,
+  // });
 
-  effect(
-    () => {
-      console.log(obj.foo);
-    },
-    {
-      scheduler(fn) {
-        // setTimeout(fn);
-       jobQueue.add(fn)
-       flushJob()
-      },
-    }
-  );
+  // const value = effectFn();
 
- obj.foo++;
- obj.foo++;
+  const sumRes = computed(() => obj.foo + obj.bar);
 
-  console.log("结束了");
+  console.log("结束了", sumRes.value);
+  obj.foo++;
+  console.log("结束了", sumRes.value);
 }
 
 init();
