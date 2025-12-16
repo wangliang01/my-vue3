@@ -6,6 +6,7 @@ const data = { foo: true, bar: true };
 // 3. 对get，set函数中的逻辑进行封装到track, trigger函数中
 // 4. 分支切换与cleanup
 // 5. 嵌套的effect与effect栈
+// 6. 避免无那递归循环
 const targetMap = new WeakMap();
 let activeEffect;
 const effectStack = [] 
@@ -106,10 +107,16 @@ function track(target, key) {
 function trigger(target, key) {
   let depsMap = targetMap.get(target);
   if (!depsMap) return;
-  let deps = depsMap.get(key);
-  // deps && deps.forEach((effect) => effect());
+  let effects = depsMap.get(key);
+  const effectsToRun = new Set(effects);
 
-  const effectsToRun = new Set(deps);
+  effects && effects.forEach(effectFn => {
+    if (effectFn !== activeEffect) {
+      effectsToRun.add(effectFn)
+    }
+  })
+
+
   effectsToRun.forEach((effectFn) => effectFn());
 }
 
