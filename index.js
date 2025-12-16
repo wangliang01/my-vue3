@@ -1,5 +1,5 @@
 // const data = { ok: true, text: "Hello World" };
-const data = { foo: true, bar: true };
+const data = { foo: 1, bar: true };
 // const bucket = new Set(); // 存储副作用函数的桶
 // 1. 解决副作用函数即使是一个匿名函数，也能够被正确地收集到桶中，引入了activeEffect
 // 2. 为了解决不存在的key更新，也触发了副作用函数，引入了新的数据结构
@@ -7,9 +7,10 @@ const data = { foo: true, bar: true };
 // 4. 分支切换与cleanup
 // 5. 嵌套的effect与effect栈
 // 6. 避免无那递归循环
+// 7. 调度执行
 const targetMap = new WeakMap();
 let activeEffect;
-const effectStack = [] 
+const effectStack = [];
 
 // 定义两个全局变量
 let temp1, temp2;
@@ -58,16 +59,17 @@ let temp1, temp2;
  * })
  */
 
-function effect(fn) {
+function effect(fn, options = {}) {
   const effectFn = () => {
     // 调用cleanup函数完成清除工作
     cleanup(effectFn);
     activeEffect = effectFn;
-    effectStack.push(effectFn)
+    effectStack.push(effectFn);
     fn();
-    effectStack.pop()
-    activeEffect = effectStack[effectStack.length - 1]
+    effectStack.pop();
+    activeEffect = effectStack[effectStack.length - 1];
   };
+  effectFn.options = options;
   // activeEffect.deps用来存储所有与该副作用相关的依赖集合
   effectFn.deps = [];
   effectFn();
@@ -81,6 +83,7 @@ const obj = new Proxy(data, {
   set(target, key, value) {
     Reflect.set(target, key, value);
     trigger(target, key);
+    return true;
   },
 });
 
@@ -100,7 +103,6 @@ function track(target, key) {
 
   // deps就是一个与当前作用函数存在联系的依赖集合
   activeEffect.deps.push(deps);
-
 }
 
 // 我们将set拦截函数中触发更新的副作用函数的逻辑，也封装到一个trigger函数中
@@ -110,14 +112,20 @@ function trigger(target, key) {
   let effects = depsMap.get(key);
   const effectsToRun = new Set(effects);
 
-  effects && effects.forEach(effectFn => {
-    if (effectFn !== activeEffect) {
-      effectsToRun.add(effectFn)
+  effects &&
+    effects.forEach((effectFn) => {
+      if (effectFn !== activeEffect) {
+        effectsToRun.add(effectFn);
+      }
+    });
+
+  effectsToRun.forEach((effectFn) => {
+    if (effectFn.options.scheduler) {
+      effectFn.options.scheduler(effectFn);
+    } else {
+      effectFn();
     }
-  })
-
-
-  effectsToRun.forEach((effectFn) => effectFn());
+  });
 }
 
 function cleanup(effectFn) {
@@ -131,21 +139,20 @@ function cleanup(effectFn) {
 }
 
 function init() {
-  effect(function effectFn1() {
-    console.log("effectFn1执行");
-    effect(function effectFn2() {
-      console.log("effectFn2执行");
-      // 在effectFn2中读取obj.bar的属性
-      temp2 = obj.bar;
-    });
-    // 在effectFn1中读取obj.foo属性
-    temp1 = obj.foo;
-  });
+  effect(
+    () => {
+      console.log(obj.foo);
+    },
+    {
+      scheduler(fn) {
+        setTimeout(fn);
+      },
+    }
+  );
 
+  obj.foo = obj.foo++;
 
-  setTimeout(() => {
-    obj.foo = false
-  }, 1000)
+  console.log("结束了");
 }
 
 init();
