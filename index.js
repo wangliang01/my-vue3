@@ -92,6 +92,8 @@ function computed(getter) {
     // 添加调度器，在调度器中将dirty重置为true
     scheduler() {
       dirty = true;
+      // 当计算属性依赖响应式数据变化时，手动调用trigger函数触发响应式
+      trigger(obj, 'value')
     },
   });
 
@@ -103,6 +105,8 @@ function computed(getter) {
         value = effectFn();
         dirty = false;
       }
+      // 当读取value时，手动调用track函数进行追踪
+      track(obj, 'value')
       return value;
     },
   };
@@ -202,9 +206,11 @@ function init() {
 
   const sumRes = computed(() => obj.foo + obj.bar);
 
-  console.log("结束了", sumRes.value);
+  effect(() => {
+    console.log(sumRes.value)
+  })
+
   obj.foo++;
-  console.log("结束了", sumRes.value);
 }
 
 init();
