@@ -9,6 +9,7 @@ const data = { foo: 1, bar: 2 };
 // 6. 避免无那递归循环
 // 7. 调度执行
 // 8. computed与lazy
+// 9. watch的实现原理
 const targetMap = new WeakMap();
 let activeEffect;
 const effectStack = [];
@@ -93,7 +94,7 @@ function computed(getter) {
     scheduler() {
       dirty = true;
       // 当计算属性依赖响应式数据变化时，手动调用trigger函数触发响应式
-      trigger(obj, 'value')
+      trigger(obj, "value");
     },
   });
 
@@ -106,12 +107,51 @@ function computed(getter) {
         dirty = false;
       }
       // 当读取value时，手动调用track函数进行追踪
-      track(obj, 'value')
+      track(obj, "value");
       return value;
     },
   };
 
   return obj;
+}
+
+function watch(source, cb) {
+  let getter;
+  if (typeof source === "function") {
+    getter = source;
+  } else {
+    getter = () => traverse(source);
+  }
+  let newValue, oldValue;
+  const effectFn = effect(
+    // 触发读取操作，从而建立联系
+    // () => source.foo, // 这里是硬编码
+    () => getter(),
+    {
+      lazy: true,
+      scheduler() {
+        // 当数据变化时，调用回调函数cb
+        newValue = effectFn()
+        cb(newValue, oldValue);
+        oldValue = newValue
+      },
+    }
+  );
+  oldValue = effectFn()
+}
+
+function traverse(value, seen = new Set()) {
+  // 如果要读取的数据是原始数据，或者已经读取过了，那什么也不要做
+  if (!typeof value !== "object" || value === null || seen.has(value)) return;
+  // 将数据添加到seen中，代表已经遍历读取过了，避免循环引用引起的死循环
+  seen.add(value);
+  for (const k in value) {
+    if (Object.hasOwn(value, key)) {
+      traverse(value[key], seen);
+    }
+  }
+
+  return value;
 }
 
 const obj = new Proxy(data, {
@@ -204,11 +244,20 @@ function init() {
 
   // const value = effectFn();
 
-  const sumRes = computed(() => obj.foo + obj.bar);
+  // const sumRes = computed(() => obj.foo + obj.bar);
 
-  effect(() => {
-    console.log(sumRes.value)
-  })
+  // effect(() => {
+  //   console.log(sumRes.value);
+  // });
+
+  // obj.foo++;
+
+  watch(
+    () => obj.foo,
+    (newValue, oldValue) => {
+      console.log("数据变化了", newValue, oldValue);
+    }
+  );
 
   obj.foo++;
 }
