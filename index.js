@@ -115,7 +115,7 @@ function computed(getter) {
   return obj;
 }
 
-function watch(source, cb) {
+function watch(source, cb, options = {}) {
   let getter;
   if (typeof source === "function") {
     getter = source;
@@ -123,21 +123,43 @@ function watch(source, cb) {
     getter = () => traverse(source);
   }
   let newValue, oldValue;
+
+  let cleanup;
+
+  function onInvalidate(fn) {
+    cleanup = fn;
+  }
+
+  const job = () => {
+    newValue = effectFn();
+    if (cleanup) {
+      cleanup()
+    }
+    cb(newValue, oldValue, onInvalidate);
+    oldValue = newValue;
+  };
   const effectFn = effect(
     // 触发读取操作，从而建立联系
     // () => source.foo, // 这里是硬编码
     () => getter(),
     {
       lazy: true,
-      scheduler() {
-        // 当数据变化时，调用回调函数cb
-        newValue = effectFn()
-        cb(newValue, oldValue);
-        oldValue = newValue
+      scheduler: () => {
+        if (options.flush === "post") {
+          const p = Promise.resolve();
+          p.then(job);
+        } else {
+          job();
+        }
       },
     }
   );
-  oldValue = effectFn()
+
+  if (options.immediate) {
+    job();
+  } else {
+    oldValue = effectFn();
+  }
 }
 
 function traverse(value, seen = new Set()) {
