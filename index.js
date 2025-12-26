@@ -1,80 +1,56 @@
-// const data = { ok: true, text: "Hello World" };
-const data = { foo: 1, bar: 2 };
-// const bucket = new Set(); // 存储副作用函数的桶
-// 1. 解决副作用函数即使是一个匿名函数，也能够被正确地收集到桶中，引入了activeEffect
-// 2. 为了解决不存在的key更新，也触发了副作用函数，引入了新的数据结构
-// 3. 对get，set函数中的逻辑进行封装到track, trigger函数中
-// 4. 分支切换与cleanup
-// 5. 嵌套的effect与effect栈
-// 6. 避免无那递归循环
-// 7. 调度执行
-// 8. computed与lazy
-// 9. watch的实现原理
-const targetMap = new WeakMap();
-let activeEffect;
-const effectStack = [];
-
-// 定义两个全局变量
-let temp1, temp2;
-
 /**
- * effect(function effectFn1() {
- *  effect(function effectFn2() {
- *    ...
- *  })
- * })
- *
- *  Vuejs的渲染函数就是在一个effect中执行的
- *
- *  Foo组件
- *  const Foo = {
- *    render() {
- *      return ...
- *    }
- *  }
- *
- * effect(() => {
- *  Foo.render()
- * })
- *
- *
- * 当组件发生嵌套，例如Foo组件渲染了Bar组件
- * Bar组件
- * const Bar = {
- *   render() {
- *      ...
- *   }
- * }
- *
- * const Foo = {
- *  render() {
- *    return <Bar/> jsx语法
- *  }
- * }
- *
- * 此时就生了effect嵌套，它相当于
- * effect(() => {
- *  Foo.render()
- *  effect(() => {
- *    Bar.render()
- *  })
- * })
+ * 1. 响应式数据与副作用函数
+ *    - 什么是副作用函数: 直接或者间接影响其他函数的执行的函数
+ *    - 什么是响应式数据：数据发生变化，能自动执行副作用的数据，称作响应式数据
+ * 2. 响应式数据的基本实现
+ * 3. 设计一个完善的响应系统
+ *    - 硬编码了副函数的名字(effect)（activeEffect）
+ *    - 如果在副作用函数中读取不存在属性(或者任意属性)时，都会触发副作用函数的执行(重新设计副作用的数据结构WeakMap -> Map -> Set)
+ *    - 对代码进行封装， 将追踪依赖的代码封装成track函数， 将触发更新的代码封装成trigger函数
+ * 4. 分支切换与cleanup
+ *    - 什么是分支切换： 在副作用中存在条件判断（三元表达式， if)，根据判断条件（判断条件是一个响应式数据）会执行不同的分支代码，判断条件发生变化，代码执行的分支也会跟着变化，这就是所谓的分支切换
+ *    - 分支切换可能会遗留副作用函数
+ *    - cleanup函数
+ *    - 产生无限循环的问题，怎么解决
+ * 5. 嵌套的effect与effect栈
+ *    - effect(() => {
+ *        ...
+ *        effect(() => {...})
+ *      })
+ *      Vue中的渲染函数，就是一个嵌套的effect函数
+ * 6. 避免无限递归循环
+ * 7. 调度执行
+ * 8. 计算属性computed与lazy
+ * 9. watch的实现原理
+ * 10. 立即执行的watch与回调执行时机
+ * 11. 过期的副作用
  */
 
+const data = { ok: true, text: "Hello World", foo: 1, bar: 2 };
+
+// effect这是一个副作用函数，会影响DOM操作
 function effect(fn, options = {}) {
+  // console.log("执行了副作用函数")
+  // document.body.innerHTML = obj.text;
+  // activeEffect = fn;
+  // fn();
+  // activeEffect = null;
   const effectFn = () => {
-    // 调用cleanup函数完成清除工作
-    cleanup(effectFn);
     activeEffect = effectFn;
     effectStack.push(effectFn);
+    cleanup(effectFn);
     const res = fn();
     effectStack.pop();
     activeEffect = effectStack[effectStack.length - 1];
+
     return res;
   };
-  effectFn.options = options;
-  // activeEffect.deps用来存储所有与该副作用相关的依赖集合
+
+  // 设置effectFn的依赖
   effectFn.deps = [];
+
+  effectFn.options = options;
+
   if (!options.lazy) {
     effectFn();
   }
@@ -82,31 +58,78 @@ function effect(fn, options = {}) {
   return effectFn;
 }
 
+function cleanup(effectFn) {
+  for (let i = 0; i < effectFn.deps.length; i++) {
+    const deps = effectFn.deps[i];
+    deps.delete(effectFn);
+  }
+
+  effectFn.deps.length = 0;
+}
+
+// 定义一个桶，用来收集副作用函数
+// const bucket = new Set();
+let activeEffect;
+let targetMap = new WeakMap();
+const effectStack = [];
+
+// 收集依赖
+function track(target, key) {
+  if (!activeEffect) return;
+  let depsMap = targetMap.get(target);
+  if (!depsMap) {
+    // targetMap.set(target, (depsMap = new Map()));
+    targetMap.set(target, (depsMap = new Map()))
+  }
+  let deps = depsMap.get(key);
+  if (!deps) {
+    depsMap.set(key, (deps = new Set()));
+  }
+  deps.add(activeEffect);
+  activeEffect.deps.push(deps);
+}
+
+// 触发更新
+function trigger(target, key) {
+  let depsMap = targetMap.get(target);
+  if (!depsMap) return;
+  let effects = depsMap.get(key);
+  const effectToRun = new Set();
+  effects &&
+    effects.forEach((effectFn) => {
+      // 如果trigger触发执行的副作用函数与当前正在执行的副作用函数相同，则不触发执行
+      if (effectFn !== activeEffect) {
+        effectToRun.add(effectFn);
+      }
+    });
+  effectToRun.forEach((effectFn) => {
+    if (effectFn.options.scheduler) {
+      effectFn.options.scheduler(effectFn);
+    } else {
+      effectFn();
+    }
+  });
+}
+
 function computed(getter) {
-  // value用来缓存上一次计算的值
   let value;
-  // dirty标志，用来标识是否需要重新计算值，为true则意味着脏，需要计算
   let dirty = true;
-  // 把getter作为副作用函数，创建一个lazy的effect
   const effectFn = effect(getter, {
     lazy: true,
-    // 添加调度器，在调度器中将dirty重置为true
     scheduler() {
-      dirty = true;
-      // 当计算属性依赖响应式数据变化时，手动调用trigger函数触发响应式
-      trigger(obj, "value");
+      if (!dirty) {
+        dirty = true;
+        trigger(obj, "value");
+      }
     },
   });
 
   const obj = {
-    // 当读取value时才执行effectFn
     get value() {
       if (dirty) {
-        console.log("重新计算");
         value = effectFn();
         dirty = false;
       }
-      // 当读取value时，手动调用track函数进行追踪
       track(obj, "value");
       return value;
     },
@@ -122,38 +145,34 @@ function watch(source, cb, options = {}) {
   } else {
     getter = () => traverse(source);
   }
+
   let newValue, oldValue;
 
   let cleanup;
 
-  function onInvalidate(fn) {
+  const onInvalidate = (fn) => {
     cleanup = fn;
-  }
+  };
 
   const job = () => {
     newValue = effectFn();
     if (cleanup) {
-      cleanup()
+      cleanup();
     }
     cb(newValue, oldValue, onInvalidate);
     oldValue = newValue;
   };
-  const effectFn = effect(
-    // 触发读取操作，从而建立联系
-    // () => source.foo, // 这里是硬编码
-    () => getter(),
-    {
-      lazy: true,
-      scheduler: () => {
-        if (options.flush === "post") {
-          const p = Promise.resolve();
-          p.then(job);
-        } else {
-          job();
-        }
-      },
-    }
-  );
+  const effectFn = effect(() => getter(), {
+    lazy: true,
+    scheduler() {
+      if (options.flush === "post") {
+        const p = Promise.resolve();
+        p.then(job);
+      } else {
+        job();
+      }
+    },
+  });
 
   if (options.immediate) {
     job();
@@ -163,125 +182,126 @@ function watch(source, cb, options = {}) {
 }
 
 function traverse(value, seen = new Set()) {
-  // 如果要读取的数据是原始数据，或者已经读取过了，那什么也不要做
-  if (!typeof value !== "object" || value === null || seen.has(value)) return;
-  // 将数据添加到seen中，代表已经遍历读取过了，避免循环引用引起的死循环
+  if (typeof value !== "object" || value == null || seen.has(value)) return;
   seen.add(value);
   for (const k in value) {
-    if (Object.hasOwn(value, key)) {
-      traverse(value[key], seen);
-    }
+    traverse(value[k], seen);
   }
 
   return value;
 }
 
+// 响应式数据
 const obj = new Proxy(data, {
   get(target, key) {
+    // bucket.add(effect)
+    // if (activeEffect) {
+    //   bucket.add(activeEffect);
+    // }
     track(target, key);
     return Reflect.get(target, key);
   },
   set(target, key, value) {
     Reflect.set(target, key, value);
+    // bucket.forEach((fn) => fn());
     trigger(target, key);
     return true;
   },
 });
 
-// 我们将get拦截函数中把副作用收集到桶中的这部分逻辑，封装到一个track函数中，函数track也表达了追踪的含义
-function track(target, key) {
-  if (!activeEffect) return;
-  let depsMap = targetMap.get(target);
-  if (!depsMap) {
-    targetMap.set(target, (depsMap = new Map()));
-  }
-  let deps = depsMap.get(key);
-  if (!deps) {
-    depsMap.set(key, (deps = new Set()));
-  }
+const jobQueue = new Set();
+let p = Promise.resolve();
 
-  deps.add(activeEffect);
+let isFlushing = false;
 
-  // deps就是一个与当前作用函数存在联系的依赖集合
-  activeEffect.deps.push(deps);
-}
-
-// 我们将set拦截函数中触发更新的副作用函数的逻辑，也封装到一个trigger函数中
-function trigger(target, key) {
-  let depsMap = targetMap.get(target);
-  if (!depsMap) return;
-  let effects = depsMap.get(key);
-  const effectsToRun = new Set(effects);
-
-  effects &&
-    effects.forEach((effectFn) => {
-      if (effectFn !== activeEffect) {
-        effectsToRun.add(effectFn);
-      }
-    });
-
-  effectsToRun.forEach((effectFn) => {
-    if (effectFn.options.scheduler) {
-      effectFn.options.scheduler(effectFn);
-    } else {
-      effectFn();
-    }
+function flushJob() {
+  if (isFlushing) return;
+  isFlushing = true;
+  p.then(() => {
+    jobQueue.forEach((job) => job());
+  }).finally(() => {
+    isFlushing = false;
   });
 }
 
-function cleanup(effectFn) {
-  // 遍历effectFn.deps数组
-  for (let i = 0; i < effectFn.deps.length; i++) {
-    const deps = effectFn.deps[i];
-    deps.delete(effectFn);
-  }
-  // 最后需要重置effectFn.deps数组
-  effectFn.deps.length = 0;
-}
-
 function init() {
-  // const jobQueue = new Set();
-  // const p = Promise.resolve();
+  // effect(
+  //   () => {
+  //     console.log("执行了副作用函数", obj.foo);
+  //     document.body.innerHTML = obj.ok ? obj.text : "not";
+  //   },
+  //   {
+  //     scheduler(effectFn) {
+  //       // console.log("调度执行")
+  //       // Promise.resolve().then(effectFn)
+  //       jobQueue.add(effectFn);
+  //       flushJob();
+  //     },
+  //   }
+  // );
 
-  // let isFlushing = false;
+  // obj.foo++;
+  // obj.foo++;
 
-  // function flushJob() {
-  //   if (isFlushing) return;
-  //   isFlushing = true;
-  //   p.then(() => {
-  //     jobQueue.forEach((job) => job());
-  //   }).finally(() => {
-  //     isFlushing = false;
-  //   });
-  // }
-
-  // const effectFn = effect(() => obj.foo + obj.bar, {
-  // scheduler(fn) {
-  // setTimeout(fn);
-  // jobQueue.add(fn);
-  // flushJob();
-  // },
-  // lazy: true,
+  // const x = computed(() => {
+  //   console.log("computed 中...");
+  //   return obj.foo + obj.bar;
   // });
 
-  // const value = effectFn();
-
-  // const sumRes = computed(() => obj.foo + obj.bar);
-
   // effect(() => {
-  //   console.log(sumRes.value);
+  //   console.log("x", x.value);
   // });
 
   // obj.foo++;
+  let finalData;
 
   watch(
-    () => obj.foo,
-    (newValue, oldValue) => {
-      console.log("数据变化了", newValue, oldValue);
-    }
+    obj,
+    async (newValue, oldValue, onInvalidate) => {
+      let expired = false;
+
+      onInvalidate(() => {
+        expired = true;
+      });
+
+      const res = await myFetch("/apth/to/request");
+
+      if (!expired) {
+        finalData = res;
+      }
+
+      console.log("finalData", finalData);
+    },
+    {}
   );
 
   obj.foo++;
+
+  setTimeout(() => {
+    obj.foo++;
+  }, 100);
+}
+
+function random(min, max) {
+  return Math.floor(Math.random() * (max - min + 1) + min);
+}
+
+function myFetch(path) {
+  return new Promise((resolve) => {
+    const timeout = random(2000, 10000);
+    console.log(timeout);
+    setTimeout(() => {
+      resolve(
+        {
+          success: true,
+          data: obj.foo,
+          code: 200,
+          path,
+        },
+        timeout
+      );
+    });
+  });
 }
 
 init();
