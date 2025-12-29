@@ -160,3 +160,17 @@ const p = new Proxy(obj, {
   p.foo++
  }, 1000)
 })();
+
+// 常规对象和异质对象
+// ECMAScript规范中使用[[xxx]]来表示内部方法或者内部槽
+
+// 对于表5-1列出的内部方法，必须使用ECMA规范10.1.x节给出的定义实现
+// [[GetPrototypeof]], [[SetPrototypeof]], [[isExtensible]], [[PerventExtensions]], [GetOwnProperty]]
+// [[DefineOwnProperty]], [[HasProperty]], [[Get]], [[Set]], [[Delete]], [[OwnPropertyKeys]]
+
+// 对于内部方法[[Call]],必须使用ECMA 10.2.1节给出的定义实现
+// 对于内部方法[[Construct]]， 必须使用ECMA规范10.2.2给出的定义实现
+
+
+// 如何区分一个对象是普通对象还是函数呢？
+// 通过内部方法和内部槽来区分， 函数对象会部署内部方法[[Call]]
