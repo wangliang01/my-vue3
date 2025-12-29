@@ -58,7 +58,7 @@ let activeEffect;
 let targetMap = new WeakMap();
 let effectStack = [];
 
-function effect(fn, options= {}) {
+function effect(fn, options = {}) {
   const effectFn = () => {
     activeEffect = effectFn;
     effectStack.push(effectFn);
@@ -105,18 +105,29 @@ function track(target, key) {
   activeEffect.deps.push(deps);
 }
 
-function trigger(target, key) {
+function trigger(target, key, type) {
   let depsMap = targetMap.get(target);
   if (!depsMap) return;
   let effects = depsMap.get(key);
-  const effectsToRun = new Set();
-  if (!effects) return;
 
-  effects.forEach((effectFn) => {
-    if (effectFn !== activeEffect) {
-      effectsToRun.add(effectFn);
-    }
-  });
+  const effectsToRun = new Set();
+
+  effects &&
+    effects.forEach((effectFn) => {
+      if (effectFn !== activeEffect) {
+        effectsToRun.add(effectFn);
+      }
+    });
+  if (type === "ADD" || type === "DELETE") {
+    // 取得与ITERATE_KEY相关联的副作用函数
+    const iterateEffects = depsMap.get(ITERATE_KEY);
+    iterateEffects &&
+      iterateEffects.forEach((effectFn) => {
+        if (effectFn !== activeEffect) {
+          effectsToRun.add(effectFn);
+        }
+      });
+  }
 
   effectsToRun.forEach((effectFn) => {
     // 2. 调度函数名字
@@ -128,38 +139,38 @@ function trigger(target, key) {
   });
 }
 
-const obj = {
-  foo: 1,
-  get bar() {
-    return this.foo;
-  },
-};
+// const obj = {
+//   foo: 1,
+//   get bar() {
+//     return this.foo;
+//   },
+// };
 
-const p = new Proxy(obj, {
-  get(target, key, receiver) {
-    track(target, key);
-    // return target[key]
-    return Reflect.get(target, key, receiver)
-  },
-  set(target, key, value) {
-    target[key] = value
-    trigger(target, key);
-    return true;
-  },
-});
+// const p = new Proxy(obj, {
+//   get(target, key, receiver) {
+//     track(target, key);
+//     // return target[key]
+//     return Reflect.get(target, key, receiver)
+//   },
+//   set(target, key, value) {
+//     target[key] = value
+//     trigger(target, key);
+//     return true;
+//   },
+// });
 
-(function () {
-  
-  const effectFn = effect(() => {
-    console.log(p.bar);
-  });
+// (function () {
 
-  effectFn()
+//   const effectFn = effect(() => {
+//     console.log(p.bar);
+//   });
 
- setTimeout(() => {
-  p.foo++
- }, 1000)
-})();
+//   effectFn()
+
+//  setTimeout(() => {
+//   p.foo++
+//  }, 1000)
+// })();
 
 // 常规对象和异质对象
 // ECMAScript规范中使用[[xxx]]来表示内部方法或者内部槽
@@ -171,6 +182,76 @@ const p = new Proxy(obj, {
 // 对于内部方法[[Call]],必须使用ECMA 10.2.1节给出的定义实现
 // 对于内部方法[[Construct]]， 必须使用ECMA规范10.2.2给出的定义实现
 
-
 // 如何区分一个对象是普通对象还是函数呢？
 // 通过内部方法和内部槽来区分， 函数对象会部署内部方法[[Call]]
+
+// 响应式系统应该拦截一切读取操作，以便当数据变化时，能够正确地触发响应。下面列出了对一个对象的所有可能的读取操作：
+// 访问属性： obj.foo
+// 判断对象或原型上是否存在给定的key: key in obj
+// 使用for...in循环遍历对象： for (const key in obj) {}
+
+const obj = { foo: 1 };
+const ITERATE_KEY = Symbol();
+
+const p = new Proxy(obj, {
+  // 访问属性: obj.foo
+  get(target, key, receiver) {
+    track(target, key);
+    return Reflect.get(target, key, receiver);
+  },
+  // 属性判断: ｆoo in obj
+  has(target, key) {
+    track(target, key);
+    return Reflect.has(target, key);
+  },
+  // for in 循环属性 for (const key in obj) {}
+  ownKeys(target) {
+    track(target, ITERATE_KEY);
+    return Reflect.ownKeys(target);
+  },
+  set(target, key, newValue, receiver) {
+    // 如果属性不存在，则说明是在添加新属性，否则是设置已有属性
+    const type = Reflect.has(target, key) ? "SET" : "ADD";
+
+    // 设置属性值
+    const res = Reflect.set(target, key, newValue, receiver);
+
+    // 将type作为第三个参数传递给trigger函数
+    trigger(target, key, type);
+
+    return res;
+  },
+  defineProperty(target, key) {
+    // 检查被操作的属性是否是对象自己的属性
+    const hadKey = Object.prototype.hasOwnProperty.call(target, key);
+    // 使用Reflect.deleteProperty完成属性的删除
+    const res = Reflect.defineProperty(target, key);
+
+    if (res && hadKey) {
+      // 只有当被删除的属性是对象自己的属性并且成功删除时，才触发更新
+      trigger(target, key, "DELETE");
+    }
+
+    return res;
+  },
+});
+
+function* EnumrateObjectProperties(obj) {
+  const visited = new Set();
+  for (const key of Reflect.ownKeys(obj)) {
+    if (typeof key === "symbol") continue;
+    const desc = Reflect.getOwnPropertyDescriptor(obj, key);
+    if (desc) {
+      visited.add(key);
+      if (desc.enumerable) yield key;
+    }
+  }
+
+  const proto = Reflect.getPrototypeOf(obj);
+  if (proto === null) return;
+  for (const protopKey of EnumrateObjectProperties(proto)) {
+    if (visitid.propKey) {
+      if (!visited.has(protoKey)) yield protopKey;
+    }
+  }
+}
