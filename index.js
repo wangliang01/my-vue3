@@ -64,7 +64,7 @@ function effect(fn, options = {}) {
     effectStack.push(effectFn);
     cleanup(effectFn);
     const res = fn();
-    
+
     effectStack.pop();
     activeEffect = effectStack[effectStack.length - 1];
     return res;
@@ -192,7 +192,7 @@ function trigger(target, key, type) {
 // 使用for...in循环遍历对象： for (const key in obj) {}
 
 // const obj = { foo: 1 };
-// const ITERATE_KEY = Symbol();
+const ITERATE_KEY = Symbol();
 
 // const p = new Proxy(obj, {
 //   // 访问属性: obj.foo
@@ -321,12 +321,17 @@ function reactive(obj) {
   return new Proxy(obj, {
     // 访问属性: obj.foo
     get(target, key, receiver) {
-      if (key === 'raw') {
-        return target
+      if (key === "raw") {
+        return target;
       }
       track(target, key);
-      console.log("[[Get]]", target, key)
-      return Reflect.get(target, key, receiver);
+      console.log("[[Get]]", target, key);
+      const res =  Reflect.get(target, key, receiver);
+
+      if (typeof res === 'object' && res !== null) {
+        return reactive(res)
+      }
+      return res
     },
     // 属性判断: ｆoo in obj
     has(target, key) {
@@ -345,7 +350,7 @@ function reactive(obj) {
       // 设置属性值
       const res = Reflect.set(target, key, newValue, receiver);
 
-      console.log("[[Set]]: ", target, key, newValue, oldValue)
+      console.log("[[Set]]: ", target, key, newValue, oldValue);
       // target === receiver.raw说明receiver就是target的代理对象
       if (target === receiver.raw) {
         // 比较新值与旧值，只要当不全等的时候才触发响应, 然而，仅仅进行全等比较是有缺陷的，这体现在对NaN的处理上，我们知道NaN与NaN进行全等比较总会得到false， 所以条件得再加一条，并且都不是NaN的时候才触发响应
@@ -356,7 +361,6 @@ function reactive(obj) {
           trigger(target, key, type);
         }
       }
-
 
       return res;
     },
@@ -373,49 +377,100 @@ function reactive(obj) {
       return res;
     },
     setPrototypeOf(target, v) {
-      const res = Reflect.setPrototypeOf(target, v)
-      trigger(target, '__proto__')
-      return res
-    }
+      const res = Reflect.setPrototypeOf(target, v);
+      trigger(target, "__proto__");
+      return res;
+    },
   });
 }
 
 // 可以看到, reactive函数只是对Proxy进行了一层封装。接下来，我们基于reactive创建一个例子
-const obj = {};
-const proto = { bar: 1 };
+// const obj = {};
+// const proto = { bar: 1 };
 
-const child = reactive(obj);
-const parent = reactive(proto);
+// const child = reactive(obj);
+// const parent = reactive(proto);
 
-// 设置原型
-Object.setPrototypeOf(child, parent);
+// // 设置原型
+// Object.setPrototypeOf(child, parent);
 
-effect(
-  () => {
-    console.log(child.bar);
-  },
-  { immediate: true }
-);
+// effect(
+//   () => {
+//     console.log(child.bar);
+//   },
+//   { immediate: true }
+// );
 
-child.bar = 2
-
+// child.bar = 2
 
 /**
  * 如果对象自身不存在该属性，那么会获取对象的原型，并调用原型的[[Get]]方法得到最终的结果。
- * 
+ *
  * 当读取child.bar属性值时，由于child代理的对象obj没有bar属性，因此会获取对象obj的原型
  * child的set拦截函数
  * set(target, key, value, receiver) {
  *    target是原始对象obj
  *    receiver是代理对象child
  * }
- * 
- * 
- * 
+ *
+ *
+ *
  * parent的set拦截函数
  * set(target, key, value, receiver) {
  *     target是原始对象proto
  *     recevier是child
  * }
  */
+
+/**
+ * 5.5 浅响应与深响应
+ */
+
+const obj = reactive({ foo: { bar: 1 } });
+
+effect(
+  () => {
+    console.log(obj.foo.bar);
+  },
+  { immediate: true }
+);
+
+// 修改obj.foo.bar的值，并不能触发响应
+obj.foo.bar = 2;
+
+
+
+function createReactive(obj, isShllow = false) {
+  return new Proxy(obj, {
+    get(target, key, receiver) {
+      if (key === 'raw') {
+        return target
+      }
+
+      const res = Reflect.get(target, key, receiver)
+
+      if (isShllow) {
+        return res
+      }
+
+      if (typeof res === 'object' && res !== null) {
+        return createReactive(res)
+      }
+
+      return res
+    }, 
+    // ...省略其他拦截函数
+  })
+}
+
+
+function creative(obj) {
+  return createReactive(obj)
+}
+
+
+function shallowReactive(obj) {
+  return createReactive(obj, true)
+}
+
 
