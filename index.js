@@ -326,12 +326,12 @@ function reactive(obj) {
       }
       track(target, key);
       console.log("[[Get]]", target, key);
-      const res =  Reflect.get(target, key, receiver);
+      const res = Reflect.get(target, key, receiver);
 
-      if (typeof res === 'object' && res !== null) {
-        return reactive(res)
+      if (typeof res === "object" && res !== null) {
+        return reactive(res);
       }
-      return res
+      return res;
     },
     // 属性判断: ｆoo in obj
     has(target, key) {
@@ -364,7 +364,7 @@ function reactive(obj) {
 
       return res;
     },
-    defineProperty(target, key) {
+    deleteProperty(target, key) {
       // 检查被操作的属性是否是对象自己的属性
       const hadKey = Object.prototype.hasOwnProperty.call(target, key);
       // 使用Reflect.deleteProperty完成属性的删除
@@ -438,39 +438,92 @@ effect(
 // 修改obj.foo.bar的值，并不能触发响应
 obj.foo.bar = 2;
 
-
-
-function createReactive(obj, isShllow = false) {
+function createReactive(obj, isShllow = false, isReadonly = false) {
   return new Proxy(obj, {
     get(target, key, receiver) {
-      if (key === 'raw') {
-        return target
+      if (key === "raw") {
+        return target;
       }
 
-      const res = Reflect.get(target, key, receiver)
+      if (!isReadonly) {
+        track(target, key)
+      }
+
+      const res = Reflect.get(target, key, receiver);
 
       if (isShllow) {
-        return res
+        return res;
       }
 
-      if (typeof res === 'object' && res !== null) {
-        return createReactive(res)
+      if (typeof res === "object" && res !== null) {
+        return isReadonly ? createReactive(res, false, true) : createReactive(res);
       }
 
-      return res
-    }, 
+      return res;
+    },
+    set(target, key, value, receiver) {
+      // 如果是只读的，则打印警告信息并返回
+      if (isReadonly) {
+        console.warn(`属性${key}是只读的`);
+        return true;
+      }
+
+      // 如果属性不存在，则说明是在添加新属性，否则是设置已有属性
+      const type = Reflect.has(target, key) ? "SET" : "ADD";
+      const oldValue = target[key];
+      // 设置属性值
+      const res = Reflect.set(target, key, newValue, receiver);
+
+      console.log("[[Set]]: ", target, key, newValue, oldValue);
+      // target === receiver.raw说明receiver就是target的代理对象
+      if (target === receiver.raw) {
+        // 比较新值与旧值，只要当不全等的时候才触发响应, 然而，仅仅进行全等比较是有缺陷的，这体现在对NaN的处理上，我们知道NaN与NaN进行全等比较总会得到false， 所以条件得再加一条，并且都不是NaN的时候才触发响应
+        if (
+          oldValue !== newValue &&
+          (oldValue === oldValue || newValue === newValue)
+        ) {
+          trigger(target, key, type);
+        }
+      }
+
+      return res;
+    },
+    deleteProperty(target, key) {
+      if (isReadonly) {
+        console.warn(`属性${key}是只读的`);
+        return true;
+      }
+      // 检查被操作的属性是否是对象自己的属性
+      const hadKey = Object.prototype.hasOwnProperty.call(target, key);
+      // 使用Reflect.deleteProperty完成属性的删除
+      const res = Reflect.deleteProperty(target, key);
+      if (res && hadKey) {
+        // 只有当被删除的属性是对象自己的属性并且成功删除时，才触发更新
+        trigger(target, key, "DELETE");
+      }
+
+      return res;
+    },
     // ...省略其他拦截函数
-  })
+  });
 }
-
 
 function creative(obj) {
-  return createReactive(obj)
+  return createReactive(obj);
 }
-
 
 function shallowReactive(obj) {
-  return createReactive(obj, true)
+  return createReactive(obj, true);
 }
 
+function readonly(obj) {
+  return createReactive(obj, false, true)
+}
 
+function shallowReadonly(obj) {
+  return createReactive(obj, true, true)
+}
+
+/**
+ * 只读与浅只读
+ */
