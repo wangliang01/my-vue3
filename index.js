@@ -64,6 +64,7 @@ function effect(fn, options = {}) {
     effectStack.push(effectFn);
     cleanup(effectFn);
     const res = fn();
+    
     effectStack.pop();
     activeEffect = effectStack[effectStack.length - 1];
     return res;
@@ -190,68 +191,231 @@ function trigger(target, key, type) {
 // 判断对象或原型上是否存在给定的key: key in obj
 // 使用for...in循环遍历对象： for (const key in obj) {}
 
-const obj = { foo: 1 };
-const ITERATE_KEY = Symbol();
+// const obj = { foo: 1 };
+// const ITERATE_KEY = Symbol();
 
-const p = new Proxy(obj, {
-  // 访问属性: obj.foo
-  get(target, key, receiver) {
-    track(target, key);
-    return Reflect.get(target, key, receiver);
-  },
-  // 属性判断: ｆoo in obj
-  has(target, key) {
-    track(target, key);
-    return Reflect.has(target, key);
-  },
-  // for in 循环属性 for (const key in obj) {}
-  ownKeys(target) {
-    track(target, ITERATE_KEY);
-    return Reflect.ownKeys(target);
-  },
-  set(target, key, newValue, receiver) {
-    // 如果属性不存在，则说明是在添加新属性，否则是设置已有属性
-    const type = Reflect.has(target, key) ? "SET" : "ADD";
+// const p = new Proxy(obj, {
+//   // 访问属性: obj.foo
+//   get(target, key, receiver) {
+//     track(target, key);
+//     return Reflect.get(target, key, receiver);
+//   },
+//   // 属性判断: ｆoo in obj
+//   has(target, key) {
+//     track(target, key);
+//     return Reflect.has(target, key);
+//   },
+//   // for in 循环属性 for (const key in obj) {}
+//   ownKeys(target) {
+//     track(target, ITERATE_KEY);
+//     return Reflect.ownKeys(target);
+//   },
+//   set(target, key, newValue, receiver) {
+//     // 如果属性不存在，则说明是在添加新属性，否则是设置已有属性
+//     const type = Reflect.has(target, key) ? "SET" : "ADD";
 
-    // 设置属性值
-    const res = Reflect.set(target, key, newValue, receiver);
+//     // 设置属性值
+//     const res = Reflect.set(target, key, newValue, receiver);
 
-    // 将type作为第三个参数传递给trigger函数
-    trigger(target, key, type);
+//     // 将type作为第三个参数传递给trigger函数
+//     trigger(target, key, type);
 
-    return res;
-  },
-  defineProperty(target, key) {
-    // 检查被操作的属性是否是对象自己的属性
-    const hadKey = Object.prototype.hasOwnProperty.call(target, key);
-    // 使用Reflect.deleteProperty完成属性的删除
-    const res = Reflect.defineProperty(target, key);
+//     return res;
+//   },
+//   defineProperty(target, key) {
+//     // 检查被操作的属性是否是对象自己的属性
+//     const hadKey = Object.prototype.hasOwnProperty.call(target, key);
+//     // 使用Reflect.deleteProperty完成属性的删除
+//     const res = Reflect.defineProperty(target, key);
 
-    if (res && hadKey) {
-      // 只有当被删除的属性是对象自己的属性并且成功删除时，才触发更新
-      trigger(target, key, "DELETE");
+//     if (res && hadKey) {
+//       // 只有当被删除的属性是对象自己的属性并且成功删除时，才触发更新
+//       trigger(target, key, "DELETE");
+//     }
+
+//     return res;
+//   },
+// });
+
+// function* EnumrateObjectProperties(obj) {
+//   const visited = new Set();
+//   for (const key of Reflect.ownKeys(obj)) {
+//     if (typeof key === "symbol") continue;
+//     const desc = Reflect.getOwnPropertyDescriptor(obj, key);
+//     if (desc) {
+//       visited.add(key);
+//       if (desc.enumerable) yield key;
+//     }
+//   }
+
+//   const proto = Reflect.getPrototypeOf(obj);
+//   if (proto === null) return;
+//   for (const protopKey of EnumrateObjectProperties(proto)) {
+//     if (visitid.propKey) {
+//       if (!visited.has(protoKey)) yield protopKey;
+//     }
+//   }
+// }
+
+/**
+ * 5.4 合理地触发响应
+ * 我们在上一节通过引入type, 对ADD, SET, DELETE作了区分，就是为了合理的触发响应
+ *
+ * 但这还不够，我们还有许多工作要做
+ * 第一个问题，即当值没有发生变化时，应该不需要触发响应才对
+ */
+
+// const obj = { foo: 1 };
+// const ITERATE_KEY = Symbol();
+
+// const p = new Proxy(obj, {
+//   // 访问属性: obj.foo
+//   get(target, key, receiver) {
+//     track(target, key);
+//     return Reflect.get(target, key, receiver);
+//   },
+//   // 属性判断: ｆoo in obj
+//   has(target, key) {
+//     track(target, key);
+//     return Reflect.has(target, key);
+//   },
+//   // for in 循环属性 for (const key in obj) {}
+//   ownKeys(target) {
+//     track(target, ITERATE_KEY);
+//     return Reflect.ownKeys(target);
+//   },
+//   set(target, key, newValue, receiver) {
+//     // 如果属性不存在，则说明是在添加新属性，否则是设置已有属性
+//     const type = Reflect.has(target, key) ? "SET" : "ADD";
+//     console.log(target, key, type, newValue, target[key])
+//     const oldValue = target[key]
+//     // 设置属性值
+//     const res = Reflect.set(target, key, newValue, receiver);
+
+//     // 比较新值与旧值，只要当不全等的时候才触发响应, 然而，仅仅进行全等比较是有缺陷的，这体现在对NaN的处理上，我们知道NaN与NaN进行全等比较总会得到false， 所以条件得再加一条，并且都不是NaN的时候才触发响应
+//     if (oldValue !== newValue && (oldValue === oldValue || newValue === newValue)) {
+//       trigger(target, key, type);
+//     }
+
+//     return res;
+//   },
+//   defineProperty(target, key) {
+//     // 检查被操作的属性是否是对象自己的属性
+//     const hadKey = Object.prototype.hasOwnProperty.call(target, key);
+//     // 使用Reflect.deleteProperty完成属性的删除
+//     const res = Reflect.deleteProperty(target, key)
+//     if (res && hadKey) {
+//       // 只有当被删除的属性是对象自己的属性并且成功删除时，才触发更新
+//       trigger(target, key, "DELETE");
+//     }
+
+//     return res;
+//   },
+// });
+
+// // 设置p.foo的值，但值没有变化
+// p.foo = 1
+
+// 仅仅处理NaN的问题还不够，接下来，我们讨论一种从原型上继承属性的情况，为了后续讲解方便，我们需要封装一个reactive函数，该函数接收一个对象作为参数，并返回其创建的响应式数据
+function reactive(obj) {
+  return new Proxy(obj, {
+    // 访问属性: obj.foo
+    get(target, key, receiver) {
+      if (key === 'raw') {
+        return target
+      }
+      track(target, key);
+      console.log("[[Get]]", target, key)
+      return Reflect.get(target, key, receiver);
+    },
+    // 属性判断: ｆoo in obj
+    has(target, key) {
+      track(target, key);
+      return Reflect.has(target, key);
+    },
+    // for in 循环属性 for (const key in obj) {}
+    ownKeys(target) {
+      track(target, ITERATE_KEY);
+      return Reflect.ownKeys(target);
+    },
+    set(target, key, newValue, receiver) {
+      // 如果属性不存在，则说明是在添加新属性，否则是设置已有属性
+      const type = Reflect.has(target, key) ? "SET" : "ADD";
+      const oldValue = target[key];
+      // 设置属性值
+      const res = Reflect.set(target, key, newValue, receiver);
+
+      console.log("[[Set]]: ", target, key, newValue, oldValue)
+      // target === receiver.raw说明receiver就是target的代理对象
+      if (target === receiver.raw) {
+        // 比较新值与旧值，只要当不全等的时候才触发响应, 然而，仅仅进行全等比较是有缺陷的，这体现在对NaN的处理上，我们知道NaN与NaN进行全等比较总会得到false， 所以条件得再加一条，并且都不是NaN的时候才触发响应
+        if (
+          oldValue !== newValue &&
+          (oldValue === oldValue || newValue === newValue)
+        ) {
+          trigger(target, key, type);
+        }
+      }
+
+
+      return res;
+    },
+    defineProperty(target, key) {
+      // 检查被操作的属性是否是对象自己的属性
+      const hadKey = Object.prototype.hasOwnProperty.call(target, key);
+      // 使用Reflect.deleteProperty完成属性的删除
+      const res = Reflect.deleteProperty(target, key);
+      if (res && hadKey) {
+        // 只有当被删除的属性是对象自己的属性并且成功删除时，才触发更新
+        trigger(target, key, "DELETE");
+      }
+
+      return res;
+    },
+    setPrototypeOf(target, v) {
+      const res = Reflect.setPrototypeOf(target, v)
+      trigger(target, '__proto__')
+      return res
     }
-
-    return res;
-  },
-});
-
-function* EnumrateObjectProperties(obj) {
-  const visited = new Set();
-  for (const key of Reflect.ownKeys(obj)) {
-    if (typeof key === "symbol") continue;
-    const desc = Reflect.getOwnPropertyDescriptor(obj, key);
-    if (desc) {
-      visited.add(key);
-      if (desc.enumerable) yield key;
-    }
-  }
-
-  const proto = Reflect.getPrototypeOf(obj);
-  if (proto === null) return;
-  for (const protopKey of EnumrateObjectProperties(proto)) {
-    if (visitid.propKey) {
-      if (!visited.has(protoKey)) yield protopKey;
-    }
-  }
+  });
 }
+
+// 可以看到, reactive函数只是对Proxy进行了一层封装。接下来，我们基于reactive创建一个例子
+const obj = {};
+const proto = { bar: 1 };
+
+const child = reactive(obj);
+const parent = reactive(proto);
+
+// 设置原型
+Object.setPrototypeOf(child, parent);
+
+effect(
+  () => {
+    console.log(child.bar);
+  },
+  { immediate: true }
+);
+
+child.bar = 2
+
+
+/**
+ * 如果对象自身不存在该属性，那么会获取对象的原型，并调用原型的[[Get]]方法得到最终的结果。
+ * 
+ * 当读取child.bar属性值时，由于child代理的对象obj没有bar属性，因此会获取对象obj的原型
+ * child的set拦截函数
+ * set(target, key, value, receiver) {
+ *    target是原始对象obj
+ *    receiver是代理对象child
+ * }
+ * 
+ * 
+ * 
+ * parent的set拦截函数
+ * set(target, key, value, receiver) {
+ *     target是原始对象proto
+ *     recevier是child
+ * }
+ */
+
